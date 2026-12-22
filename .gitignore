@@ -1,0 +1,29 @@
+# R temporary files
+.RData
+.RDataTmp
+.Rhistory
+.Ruserdata
+
+# RStudio project settings
+.Rproj.user/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+
+# Logs
+*.log
+ # Lecturer-provided dataset: keep private until permission is confirmed
+medical_insurance_dataset.csv
+data/raw/
+
+# Generated R data and model files
+*.rds                                                                                                                            
+# Local backup files
+*_backup.Rmd

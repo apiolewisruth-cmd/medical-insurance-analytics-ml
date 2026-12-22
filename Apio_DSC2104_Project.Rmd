@@ -1,0 +1,2921 @@
+﻿---
+title: "DSC2104: Big Data Analytics (R) & Technologies - Project Exam"
+subtitle: "Medical Insurance Cost Analysis, Predictive Modeling, Clustering & Text Mining"
+author: "Apio Lewis Ruth"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    theme: flatly
+    highlight: tango
+    self_contained: true
+---
+
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5
+)
+```
+
+
+## Project Overview
+
+This notebook presents an end-to-end data analytics and machine learning project using R and the **Medical Insurance Dataset** (`medical_insurance_dataset.csv`).
+
+The project is divided into five milestones. It begins with cleaning, validating and exploring the medical insurance data to understand the factors that influence insurance charges. It then applies regression and classification techniques to predict insurance costs and identify high-cost policyholders.
+
+The analysis is further extended through unsupervised clustering to identify different groups of policyholders based on their characteristics. Text mining techniques are also applied by generating and analysing synthetic insurance intake notes to extract additional features from the data.
+
+Finally, bagging and boosting ensemble methods are developed and evaluated against the best-performing individual models to determine whether combining multiple models improves prediction performance.
+
+Throughout the project, statistical analysis, data visualisations and model evaluation techniques are used to explain the findings and demonstrate how data analytics can support better understanding and prediction of medical insurance charges.
+
+
+```{r global_libraries}
+# Set a random seed to make results reproducible
+set.seed(123)
+
+# Load packages for data manipulation and visualization
+library(tidyverse)
+library(corrplot)
+```
+
+
+# Milestone 1: Data Cleaning, Validation, and Exploratory Analysis
+
+## Introduction
+
+This milestone focuses on preparing the medical insurance dataset for analysis. Before carrying out statistical analysis or building machine learning models, it is important to ensure that the data is complete, accurate and properly organised.
+
+The main aim is to identify and correct data quality problems, understand the structure of the dataset and explore how different customer characteristics influence annual medical insurance charges.
+
+## 1(a) Load Dataset and Understand Its Structure
+
+### Step 1: Load the CSV file into an R data frame
+
+First, I load the provided `medical_insurance_dataset.csv` file into R. During import, I specify `?`, empty spaces and `NA` as missing-value indicators. This ensures that missing entries are recognised correctly instead of being treated as ordinary text.
+
+```{r m1_a_load}
+raw_df <- read.csv(
+  "data/raw/medical_insurance_dataset.csv",
+  na.strings = c("?", "", "NA")
+)
+```
+
+The dataset has now been imported into an R data frame called `raw_df`. Recognising missing values during import makes it easier to inspect and clean the data.
+
+### Step 2: Display the first six rows
+
+Next, I display the first six records to understand how the dataset is organised and the type of information contained in each column.
+
+```{r m1_a_head}
+head(raw_df)
+```
+
+Each row represents an individual medical insurance record. The dataset contains seven variables: age, gender, BMI, number of children, smoking status, region and annual insurance charges.
+
+### Step 3: Check the internal structure and dimensions
+
+I use `str()` to examine the data types and `dim()` to check the number of rows and columns.
+
+```{r m1_a_structure}
+str(raw_df)
+
+cat("Total rows:", nrow(raw_df), "\n")
+cat("Total columns:", ncol(raw_df), "\n")
+```
+
+The dataset contains 2,772 records and seven columns. The structure also helps identify how R has interpreted each variable.
+
+Some columns containing missing values may require additional attention before analysis.
+
+---
+
+## 1(b) Examine and Clean Missing, Invalid, and Duplicate Values
+
+### Step 1: Check missing values in each column
+
+Before cleaning the dataset, I calculate the number of missing values in every column. This helps identify which variables require attention.
+
+```{r m1_b_missing}
+colSums(is.na(raw_df))
+```
+
+The original dataset contains four missing values in the `age` column and seven missing values in the `smoker` column. The remaining columns do not contain missing values.
+
+### Step 2: Check for duplicate records
+
+I check for exact duplicate rows because repeated records can affect statistical summaries and model evaluation.
+
+```{r m1_b_duplicates}
+duplicate_count <- sum(duplicated(raw_df))
+
+cat("Exact duplicate rows found:", duplicate_count, "\n")
+```
+
+The check identifies 1,424 exact duplicate rows. These records have identical values across all seven columns.
+
+Since the dataset does not provide a unique policyholder identification number, it is not possible to establish whether every identical record belongs to the same individual. For this analysis, I treat exact duplicate rows as repeated entries and remove them to avoid counting identical records multiple times. This assumption is acknowledged as a limitation of the available dataset.
+
+### Step 3: Examine summary statistics and identify invalid values
+
+I use `summary()` to examine the distribution and range of the variables. I also check the categorical codes and numerical values against the dataset description provided in the examination paper.
+
+```{r m1_b_summary}
+summary(raw_df)
+```
+
+I then check for values that fall outside the expected ranges.
+
+```{r m1_b_invalid}
+invalid_counts <- c(
+  age = sum(!is.na(raw_df$age) &
+              (raw_df$age < 18 | raw_df$age > 100)),
+
+  gender = sum(!is.na(raw_df$gender) &
+                 !(raw_df$gender %in% c(1, 2))),
+
+  bmi = sum(!is.na(raw_df$bmi) & raw_df$bmi <= 0),
+
+  no_of_children = sum(!is.na(raw_df$no_of_children) &
+                         raw_df$no_of_children < 0),
+
+  smoker = sum(!is.na(raw_df$smoker) &
+                 !(raw_df$smoker %in% c(0, 1))),
+
+  region = sum(!is.na(raw_df$region) &
+                 !(raw_df$region %in% c(1, 2, 3, 4))),
+
+  charges = sum(!is.na(raw_df$charges) & raw_df$charges < 0)
+)
+
+print(invalid_counts)
+```
+
+The validation checks examine whether the numerical values and category codes are reasonable. In particular, gender should contain 1 or 2, smoking status should contain 0 or 1, and region should contain values from 1 to 4.
+
+### Step 4: Remove duplicates and handle missing values
+
+After examining the dataset, I remove exact duplicate rows and handle the missing values using suitable statistical methods.
+
+I use the median to replace missing age values because it is less affected by unusually high or low observations. For the smoking status column, I use the mode because smoking status is a categorical variable represented by 0 and 1.
+
+```{r m1_b_clean}
+# Function for calculating the mode
+get_mode <- function(x) {
+  values <- na.omit(x)
+  frequencies <- table(values)
+  as.numeric(names(frequencies)[which.max(frequencies)])
+}
+
+# Remove duplicates and clean missing values
+clean_df <- raw_df %>%
+  distinct() %>%
+  mutate(
+    age = ifelse(
+      is.na(age),
+      median(age, na.rm = TRUE),
+      age
+    ),
+    smoker = ifelse(
+      is.na(smoker),
+      get_mode(smoker),
+      smoker
+    ),
+    age = as.integer(round(age)),
+    gender = as.integer(gender),
+    no_of_children = as.integer(no_of_children),
+    smoker = as.integer(smoker),
+    region = as.integer(region)
+  )
+```
+
+The cleaning process removes exact duplicate records, replaces missing age and smoking status values, and ensures that integer-based variables are stored using integer data types.
+
+### Step 5: Verify the cleaned dataset
+
+After cleaning, I perform another check to confirm that missing values and duplicate records have been handled successfully.
+
+```{r m1_b_verify}
+cat("Missing values after cleaning:\n")
+print(colSums(is.na(clean_df)))
+
+cat("\nRemaining duplicate rows:\n")
+print(sum(duplicated(clean_df)))
+
+cat("\nCleaned dataset dimensions:\n")
+print(dim(clean_df))
+
+cat("\nUpdated data structure:\n")
+str(clean_df)
+```
+
+The verification should show zero missing values and zero exact duplicate rows. The cleaned dataset contains 1,348 records and seven columns.
+
+This confirms that the missing-value and duplicate-removal procedures have been applied successfully. The dataset is now ready for further transformation and exploratory analysis.
+
+---
+
+## 1(c) Round Charges to Two Decimal Places
+
+### Step 1: Round the charges column
+
+The `charges` column represents annual medical insurance costs in US dollars. Since currency is normally expressed to two decimal places, I round all values in this column to two decimal places.
+
+```{r m1_c_round}
+clean_df <- clean_df %>%
+  mutate(charges = round(charges, 2))
+```
+
+This transformation ensures consistent numerical precision when working with insurance costs.
+
+### Step 2: Display the first five rows
+
+I display the first five records to confirm that the charges have been rounded.
+
+```{r m1_c_confirm}
+head(clean_df, 5)
+```
+
+The output allows me to confirm the updated charges alongside the other cleaned variables.
+
+---
+
+## 1(d) Save the Cleaned Dataset
+
+### Step 1: Save the cleaned dataset as Apio_Data.rds
+
+After completing the cleaning and rounding processes, I save the dataset in R's native RDS format.
+
+```{r m1_d_save}
+saveRDS(clean_df, file = "data/processed/Apio_Data.rds")
+
+cat("Apio_Data.rds saved successfully.\n")
+```
+
+Saving the dataset in RDS format preserves its data types and allows it to be reloaded easily in subsequent milestones.
+
+The saved file will be used throughout the remaining project rather than repeatedly cleaning the original CSV file.
+
+---
+
+## 1(e) Explore How Different Attributes Influence Insurance Charges
+
+### Step 1: Reload the cleaned dataset
+
+I reload the saved dataset to ensure that the exploratory analysis uses the cleaned and transformed data.
+
+I also create readable labels for smoking status and geographical region to make the visualisations easier to understand.
+
+```{r m1_e_reload}
+df <- readRDS("data/processed/Apio_Data.rds") %>%
+  mutate(
+    smoker_label = factor(
+      smoker,
+      levels = c(0, 1),
+      labels = c("Non-Smoker", "Smoker")
+    ),
+    region_label = factor(
+      region,
+      levels = c(1, 2, 3, 4),
+      labels = c("NW", "NE", "SW", "SE")
+    )
+  )
+
+head(df)
+```
+
+The dataset is now ready for statistical analysis and visualisation.
+
+### 1(e)(i) Investigate the relationship between BMI and charges
+
+#### Step 2: Perform a statistical correlation test
+
+I use Pearson's correlation test to measure the strength and direction of the linear relationship between BMI and annual insurance charges.
+
+```{r m1_e1_bmi_stat}
+cor_bmi <- cor.test(
+  df$bmi,
+  df$charges,
+  method = "pearson"
+)
+
+print(cor_bmi)
+```
+
+The results show a positive correlation of approximately 0.199 between BMI and insurance charges. The p-value is below 0.001, indicating that the relationship is statistically significant.
+
+However, the correlation is relatively weak when all policyholders are considered together. This suggests that BMI alone does not fully explain differences in insurance charges.
+
+#### Step 3: Visualise BMI against insurance charges
+
+To understand the relationship further, I create a scatter plot showing BMI against insurance charges. I use different colours to distinguish smokers from non-smokers and add separate linear trend lines.
+
+```{r m1_e1_bmi_plot}
+ggplot(df, aes(
+  x = bmi,
+  y = charges,
+  color = smoker_label
+)) +
+  geom_point(alpha = 0.65, size = 2) +
+  geom_smooth(
+    method = "lm",
+    se = FALSE,
+    linewidth = 1
+  ) +
+  labs(
+    title = "Relationship Between BMI and Insurance Charges",
+    subtitle = paste(
+      "Overall Pearson correlation:",
+      round(cor_bmi$estimate, 3)
+    ),
+    x = "Body Mass Index (BMI)",
+    y = "Annual Insurance Charges (USD)",
+    color = "Smoking Status"
+  ) +
+  theme_minimal()
+```
+
+The scatter plot helps show how insurance charges are distributed across different BMI values.
+
+The separate trend lines also allow me to compare the BMI-charge relationship between smokers and non-smokers. This is useful because the relationship may differ depending on smoking status.
+
+### 1(e)(ii) Compare insurance charges for smokers and non-smokers
+
+#### Step 4: Calculate summary statistics and perform a t-test
+
+I compare the annual insurance charges of smokers and non-smokers using their mean, standard deviation, median and interquartile range.
+
+I also perform Welch's two-sample t-test to determine whether the difference in average charges between the two groups is statistically significant.
+
+```{r m1_e2_smoker_stat}
+smoker_summary <- df %>%
+  group_by(smoker_label) %>%
+  summarise(
+    Count = n(),
+    Mean_Charges = round(mean(charges), 2),
+    SD_Charges = round(sd(charges), 2),
+    Median_Charges = round(median(charges), 2),
+    IQR_Charges = round(IQR(charges), 2),
+    .groups = "drop"
+  )
+
+print(smoker_summary)
+
+# Compare the average charges between the two groups
+smoker_test <- t.test(
+  charges ~ smoker_label,
+  data = df
+)
+
+print(smoker_test)
+```
+
+The results show a substantial difference in insurance charges between the two groups.
+
+In the cleaned dataset, smokers have an average annual charge of approximately USD 32,015, while non-smokers have an average charge of approximately USD 8,443.
+
+The Welch t-test produces a very small p-value, below 0.001. This provides strong statistical evidence that the average insurance charges differ between smokers and non-smokers.
+
+Smoking status therefore appears to be an important factor associated with medical insurance costs.
+
+#### Step 5: Visualise the difference using a boxplot
+
+I use a boxplot to compare the distribution of annual insurance charges between smokers and non-smokers.
+
+```{r m1_e2_smoker_plot}
+ggplot(df, aes(
+  x = smoker_label,
+  y = charges,
+  fill = smoker_label
+)) +
+  geom_boxplot(alpha = 0.75) +
+  labs(
+    title = "Insurance Charges: Smokers vs Non-Smokers",
+    x = "Smoking Status",
+    y = "Annual Insurance Charges (USD)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+The boxplot provides a visual comparison of the median, spread and outliers in both groups.
+
+It helps demonstrate the considerable difference in insurance charges associated with smoking status.
+
+---
+
+## 1(f) Carry Out Statistical and Visual Correlation Analysis
+
+### Step 1: Calculate the correlation matrix
+
+Finally, I calculate the Pearson correlation matrix to examine how the numerical variables are related to one another.
+
+This helps identify which variables have the strongest linear relationships with annual insurance charges.
+
+```{r m1_f_correlation}
+cor_matrix <- cor(
+  df %>% select(
+    age,
+    gender,
+    bmi,
+    no_of_children,
+    smoker,
+    region,
+    charges
+  ),
+  use = "complete.obs",
+  method = "pearson"
+)
+
+round(cor_matrix, 3)
+```
+
+The correlation matrix provides a numerical summary of the relationships between the variables.
+
+### Step 2: Visualise the correlation matrix
+
+I use the `corrplot` package to present the correlation results visually. This makes it easier to identify positive and negative relationships between variables.
+
+```{r m1_f_corrplot}
+corrplot(
+  cor_matrix,
+  method = "color",
+  type = "upper",
+  addCoef.col = "black",
+  tl.col = "black",
+  tl.srt = 45,
+  number.cex = 0.7,
+  title = "Correlation Matrix of Medical Insurance Variables",
+  mar = c(0, 0, 2, 0)
+)
+```
+
+The correlation plot uses colours and numerical values to show the strength and direction of relationships between variables.
+
+### Step 3: Identify variables most strongly related to charges
+
+I extract the correlation values associated with the `charges` column and arrange them from strongest to weakest, excluding the correlation of charges with itself.
+
+```{r m1_f_charges_correlation}
+charges_correlations <- cor_matrix[, "charges"]
+
+charges_correlations <- sort(
+  charges_correlations[names(charges_correlations) != "charges"],
+  decreasing = TRUE
+)
+
+print(round(charges_correlations, 3))
+```
+
+The results show that smoking status has the strongest positive correlation with insurance charges, at approximately 0.786.
+
+Age has a positive correlation of approximately 0.301, while BMI has a weaker positive correlation of approximately 0.199.
+
+The number of children, gender and region show relatively weak linear correlations with insurance charges.
+
+These findings suggest that smoking status and age are important variables to consider when analysing and predicting medical insurance costs.
+
+One limitation is that gender and region are categorical variables represented by numerical codes. Their Pearson correlations should therefore not be interpreted as meaningful ordered relationships.
+
+---
+
+## Milestone 1 Conclusion
+
+In this milestone, I successfully loaded, inspected, cleaned and transformed the medical insurance dataset. Missing values in age and smoking status were handled using median and mode imputation, while exact duplicate records were removed.
+
+The charges column was rounded to two decimal places, and the cleaned dataset was saved as `Apio_Data.rds` for use in subsequent milestones.
+
+The exploratory analysis revealed that smoking status has a strong positive relationship with insurance charges, while age and BMI also show positive relationships. The comparison between smokers and non-smokers further demonstrated a substantial difference in their average annual insurance costs.
+
+Overall, Milestone 1 provided a cleaner dataset and useful statistical insights that will support the development of regression, classification and clustering models in the next milestones.
+
+
+# Milestone 2: Regression and Classification Modelling
+
+## Introduction
+
+In this milestone, I develop and evaluate predictive models using R to estimate annual medical insurance charges and classify policyholders into high-cost and low-cost groups.
+
+Using the cleaned dataset from Milestone 1, I apply different regression and classification techniques to understand which models provide the most reliable predictions.
+
+The milestone includes simple and multiple linear regression, polynomial feature transformation, Ridge regression and decision tree classification. The models are evaluated using appropriate performance measures, and the best-performing regression and classification models are saved for future use.
+
+## 2(a) Simple vs. Multiple Linear Regression
+
+### Step 1: Load the required modelling libraries
+
+First, I load the packages required for data manipulation, model training, regularisation and classification.
+
+```{r m2_setup, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(caret)
+library(glmnet)
+library(rpart)
+library(rpart.plot)
+```
+
+These packages provide the necessary functions for building, evaluating and visualising predictive models.
+
+### Step 2: Reload the cleaned dataset
+
+I reload `Apio_Data.rds`, which was created during Milestone 1. This ensures that the modelling process starts with the cleaned dataset.
+
+```{r m2_a_reload}
+df_m2 <- readRDS("data/processed/Apio_Data.rds")
+
+head(df_m2, 3)
+
+cat("Total records:", nrow(df_m2), "\n")
+cat("Total columns:", ncol(df_m2), "\n")
+```
+
+The cleaned dataset is now available for regression and classification modelling.
+
+### Step 3: Fit a simple linear regression model using smoking status
+
+I first build a simple linear regression model using only smoking status as the predictor of annual insurance charges.
+
+This helps establish how much variation in insurance costs can be explained by smoking status alone.
+
+```{r m2_a_simple_lm}
+lm_smoker <- lm(
+  charges ~ smoker,
+  data = df_m2
+)
+
+summary(lm_smoker)
+
+r2_simple <- summary(lm_smoker)$r.squared
+
+cat(
+  "Simple Linear Regression R-squared:",
+  round(r2_simple, 4), "\n"
+)
+```
+
+The R-squared value indicates the proportion of variation in insurance charges explained by smoking status alone. A higher value indicates that the predictor explains more variation in the target variable.
+
+### Step 4: Fit a multiple linear regression model
+
+Next, I develop a multiple linear regression model using all the available predictor variables.
+
+These include age, gender, BMI, number of children, smoking status and region.
+
+```{r m2_a_multiple_lm}
+lm_multi <- lm(
+  charges ~ age + gender + bmi +
+    no_of_children + smoker + region,
+  data = df_m2
+)
+
+summary(lm_multi)
+
+r2_multi <- summary(lm_multi)$r.squared
+
+cat(
+  "Multiple Linear Regression R-squared:",
+  round(r2_multi, 4), "\n"
+)
+```
+
+The multiple regression model considers several policyholder characteristics at the same time, allowing us to understand their combined contribution to insurance charges.
+
+### Step 5: Compare the two regression models
+
+I compare the R-squared values from both models to determine whether using additional predictors improves the explanation of insurance charges.
+
+```{r m2_a_comparison}
+regression_comparison <- data.frame(
+  Model = c(
+    "Simple Linear Regression",
+    "Multiple Linear Regression"
+  ),
+  R_squared = c(
+    r2_simple,
+    r2_multi
+  )
+)
+
+print(regression_comparison)
+```
+
+The comparison shows whether including additional customer characteristics improves the model's explanatory power.
+
+If the multiple regression model produces a higher R-squared value, it suggests that the additional variables provide useful information when explaining insurance charges.
+
+Smoking status is particularly important because it provides a strong individual relationship with insurance costs. However, age, BMI and other characteristics can improve the overall analysis.
+
+---
+
+## 2(c) Split the Dataset into Training and Testing Sets
+
+### Step 1: Divide the dataset into 80% training and 20% testing data
+
+Before training the predictive models, I divide the cleaned dataset into training and testing subsets.
+
+The training data is used to build the models, while the testing data is kept separate to evaluate how well the models perform on previously unseen records.
+
+```{r m2_c_split}
+set.seed(123)
+
+train_idx <- createDataPartition(
+  df_m2$charges,
+  p = 0.80,
+  list = FALSE
+)
+
+train_data <- df_m2[train_idx, ]
+test_data <- df_m2[-train_idx, ]
+```
+
+This creates an 80% training subset and a 20% testing subset.
+
+### Step 2: Verify the dataset split
+
+I check the number of records in each subset and compare their average insurance charges to confirm that the split has been completed correctly.
+
+```{r m2_c_sanity}
+cat("Original records:", nrow(df_m2), "\n")
+
+cat(
+  "Training records:",
+  nrow(train_data),
+  "\n"
+)
+
+cat(
+  "Testing records:",
+  nrow(test_data),
+  "\n"
+)
+
+cat(
+  "Training percentage:",
+  round(100 * nrow(train_data) / nrow(df_m2), 2),
+  "%\n"
+)
+
+cat(
+  "Testing percentage:",
+  round(100 * nrow(test_data) / nrow(df_m2), 2),
+  "%\n"
+)
+
+cat(
+  "Training mean charges:",
+  round(mean(train_data$charges), 2), "\n"
+)
+
+cat(
+  "Testing mean charges:",
+  round(mean(test_data$charges), 2), "\n"
+)
+```
+
+The results confirm that the dataset has been divided into approximately 80% training data and 20% testing data.
+
+The similar average charges provide an additional check that the two subsets have reasonably comparable target distributions.
+
+---
+
+## 2(b) Build a Polynomial Regression Pipeline
+
+### Step 1: Prepare the polynomial regression formula
+
+To create an R equivalent of a machine learning pipeline, I combine feature scaling, polynomial expansion and linear regression using the `caret` package.
+
+I include squared terms for continuous variables and an interaction between smoking status and BMI to allow the model to capture more complex relationships.
+
+```{r m2_b_formula}
+poly_formula <- charges ~
+  poly(age, 2, raw = TRUE) +
+  poly(bmi, 2, raw = TRUE) +
+  poly(no_of_children, 2, raw = TRUE) +
+  smoker + gender + region +
+  smoker:bmi
+```
+
+The polynomial terms allow the model to represent curved relationships, while the interaction term examines whether the relationship between BMI and insurance charges changes according to smoking status.
+
+### Step 2: Train the polynomial regression pipeline
+
+I use `caret::train()` to centre and scale the predictors before fitting the polynomial linear regression model.
+
+The model is trained using the training subset only.
+
+```{r m2_b_pipeline}
+set.seed(123)
+
+pipeline_control <- trainControl(
+  method = "cv",
+  number = 5
+)
+
+pipe_poly_lm <- train(
+  poly_formula,
+  data = train_data,
+  method = "lm",
+  preProcess = c("center", "scale"),
+  trControl = pipeline_control
+)
+
+summary(pipe_poly_lm$finalModel)
+```
+
+The pipeline combines preprocessing and regression modelling in one workflow. Cross-validation also provides an estimate of model performance during training.
+
+### Step 3: Evaluate the pipeline on testing data
+
+I use the trained pipeline to predict insurance charges in the testing subset.
+
+```{r m2_b_pipeline_eval}
+pred_pipeline <- predict(
+  pipe_poly_lm,
+  newdata = test_data
+)
+
+r2_pipeline <- 1 -
+  sum((test_data$charges - pred_pipeline)^2) /
+  sum((test_data$charges - mean(test_data$charges))^2)
+
+rmse_pipeline <- sqrt(
+  mean((test_data$charges - pred_pipeline)^2)
+)
+
+cat(
+  "Pipeline Test R-squared:",
+  round(r2_pipeline, 4), "\n"
+)
+
+cat(
+  "Pipeline Test RMSE:",
+  round(rmse_pipeline, 2), "\n"
+)
+```
+
+The test R-squared measures how well the pipeline predicts insurance charges on unseen data. The RMSE measures the average prediction error in the same currency units as the insurance charges.
+
+---
+
+## 2(d) Ridge Regression Using Linear Features
+
+### Step 1: Prepare the predictor matrices
+
+Ridge regression requires numerical predictor matrices. I use `model.matrix()` to prepare the training and testing predictors.
+
+```{r m2_d_matrix}
+x_train <- model.matrix(
+  charges ~ age + gender + bmi +
+    no_of_children + smoker + region,
+  data = train_data
+)[, -1]
+
+x_test <- model.matrix(
+  charges ~ age + gender + bmi +
+    no_of_children + smoker + region,
+  data = test_data
+)[, -1]
+
+y_train <- train_data$charges
+y_test <- test_data$charges
+```
+
+The matrices contain the predictor variables, while `y_train` and `y_test` contain the actual insurance charges.
+
+### Step 2: Fit the Ridge regression model
+
+I use Ridge regression with `alpha = 0` and a penalty parameter of `lambda = 0.1`.
+
+In the `glmnet` package, setting alpha to zero specifies Ridge regularisation, while lambda controls the strength of the penalty.
+
+```{r m2_d_ridge}
+set.seed(123)
+
+ridge_linear <- glmnet(
+  x_train,
+  y_train,
+  alpha = 0,
+  lambda = 0.1,
+  standardize = TRUE
+)
+
+pred_ridge_lin <- as.vector(
+  predict(
+    ridge_linear,
+    newx = x_test,
+    s = 0.1
+  )
+)
+
+r2_ridge_lin <- 1 -
+  sum((y_test - pred_ridge_lin)^2) /
+  sum((y_test - mean(y_test))^2)
+
+rmse_ridge_lin <- sqrt(
+  mean((y_test - pred_ridge_lin)^2)
+)
+
+cat(
+  "Linear Ridge Test R-squared:",
+  round(r2_ridge_lin, 4), "\n"
+)
+
+cat(
+  "Linear Ridge Test RMSE:",
+  round(rmse_ridge_lin, 2), "\n"
+)
+```
+
+Ridge regression reduces the influence of large model coefficients through regularisation. This can help improve model stability when several predictors are related.
+
+The testing results show how well the Ridge model estimates insurance charges on unseen records.
+
+---
+
+## 2(e) Degree-2 Polynomial Ridge Regression
+
+### Step 1: Generate degree-2 polynomial features
+
+I extend the Ridge regression model by generating squared terms and interaction terms between the predictor variables.
+
+This allows the model to capture relationships that may not be fully represented by a simple linear model.
+
+```{r m2_e_poly_matrix}
+poly_spec <- charges ~
+  (age + gender + bmi +
+     no_of_children + smoker + region)^2 +
+  I(age^2) +
+  I(bmi^2) +
+  I(no_of_children^2)
+
+x_train_poly <- model.matrix(
+  poly_spec,
+  data = train_data
+)[, -1]
+
+x_test_poly <- model.matrix(
+  poly_spec,
+  data = test_data
+)[, -1]
+
+cat(
+  "Polynomial features generated:",
+  ncol(x_train_poly), "\n"
+)
+```
+
+The transformation expands the original predictors into additional squared and interaction features.
+
+The same formula is applied to both training and testing data to ensure that the resulting predictor columns are consistent.
+
+### Step 2: Fit polynomial Ridge regression
+
+I train a new Ridge regression model using the expanded polynomial features.
+
+```{r m2_e_ridge_poly}
+ridge_poly <- glmnet(
+  x_train_poly,
+  y_train,
+  alpha = 0,
+  lambda = 0.1,
+  standardize = TRUE
+)
+
+pred_ridge_poly <- as.vector(
+  predict(
+    ridge_poly,
+    newx = x_test_poly,
+    s = 0.1
+  )
+)
+
+r2_ridge_poly <- 1 -
+  sum((y_test - pred_ridge_poly)^2) /
+  sum((y_test - mean(y_test))^2)
+
+rmse_ridge_poly <- sqrt(
+  mean((y_test - pred_ridge_poly)^2)
+)
+
+cat(
+  "Polynomial Ridge Test R-squared:",
+  round(r2_ridge_poly, 4), "\n"
+)
+
+cat(
+  "Polynomial Ridge Test RMSE:",
+  round(rmse_ridge_poly, 2), "\n"
+)
+```
+
+The polynomial Ridge model is evaluated using the same testing records as the linear Ridge model.
+
+Comparing their R-squared and RMSE values helps determine whether the additional polynomial features improve prediction accuracy.
+
+---
+
+## 2(f) Binary Classification: High-Cost vs. Low-Cost Policyholders
+
+### Step 1: Create the binary target variable
+
+In this section, I convert the continuous insurance charges variable into two categories: high-cost and low-cost policyholders.
+
+I use the median insurance charge from the training data as the classification threshold. This ensures that the testing data does not influence the threshold used to train the classification model.
+
+```{r m2_f_target}
+cost_threshold <- median(
+  train_data$charges
+)
+
+train_class <- train_data %>%
+  mutate(
+    cost_group = factor(
+      ifelse(
+        charges >= cost_threshold,
+        "High-Cost",
+        "Low-Cost"
+      ),
+      levels = c("Low-Cost", "High-Cost")
+    )
+  )
+
+test_class <- test_data %>%
+  mutate(
+    cost_group = factor(
+      ifelse(
+        charges >= cost_threshold,
+        "High-Cost",
+        "Low-Cost"
+      ),
+      levels = c("Low-Cost", "High-Cost")
+    )
+  )
+
+cat(
+  "Classification threshold (USD):",
+  round(cost_threshold, 2), "\n"
+)
+
+table(train_class$cost_group)
+```
+
+The median provides a practical threshold for dividing policyholders into two cost groups. Policyholders with charges equal to or above the threshold are classified as high-cost, while those below it are classified as low-cost.
+
+### Step 2: Train a decision tree classification model
+
+I use a decision tree to classify policyholders based on their age, gender, BMI, number of children, smoking status and region.
+
+```{r m2_f_tree}
+set.seed(123)
+
+classification_model <- rpart(
+  cost_group ~ age + gender + bmi +
+    no_of_children + smoker + region,
+  data = train_class,
+  method = "class",
+  control = rpart.control(
+    cp = 0.01,
+    maxdepth = 5
+  )
+)
+
+print(classification_model)
+```
+
+The decision tree learns patterns from the training data and uses them to classify policyholders into high-cost and low-cost groups.
+
+### Step 3: Visualise the decision tree
+
+I plot the fitted decision tree to make its classification rules easier to understand.
+
+```{r m2_f_tree_plot}
+rpart.plot(
+  classification_model,
+  type = 3,
+  extra = 104,
+  fallen.leaves = TRUE,
+  main = "Decision Tree for Insurance Cost Classification"
+)
+```
+
+The visualisation displays the decision rules used by the model to separate policyholders into different cost groups.
+
+### Step 4: Predict and evaluate the classification model
+
+I use the trained decision tree to classify the testing records and compare the predicted categories with their actual categories.
+
+```{r m2_f_evaluation}
+class_predictions <- predict(
+  classification_model,
+  newdata = test_class,
+  type = "class"
+)
+
+conf_matrix <- confusionMatrix(
+  data = class_predictions,
+  reference = test_class$cost_group,
+  positive = "High-Cost"
+)
+
+print(conf_matrix)
+```
+
+The confusion matrix shows the number of correct and incorrect classifications for both cost groups.
+
+It also provides useful performance measures, including accuracy, precision, recall and F1-score.
+
+### Step 5: Display the classification report
+
+I extract the main classification performance measures to make the results easier to interpret.
+
+```{r m2_f_report}
+classification_report <- data.frame(
+  Accuracy = unname(
+    conf_matrix$overall["Accuracy"]
+  ),
+  Precision = unname(
+    conf_matrix$byClass["Pos Pred Value"]
+  ),
+  Recall = unname(
+    conf_matrix$byClass["Sensitivity"]
+  ),
+  F1_Score = unname(
+    conf_matrix$byClass["F1"]
+  )
+)
+
+print(round(classification_report, 4))
+```
+
+These measures help assess how accurately the decision tree identifies high-cost policyholders.
+
+In particular, recall indicates how many of the actual high-cost policyholders were correctly identified by the model.
+
+---
+
+## 2(g) Model Comparison and Saving the Best Models
+
+### Step 1: Compare all regression models
+
+I compare the performance of the regression models using their test R-squared and RMSE values.
+
+Using the same testing subset makes the comparison fairer because every model is evaluated on the same unseen observations.
+
+```{r m2_g_regression_comparison}
+regression_results <- data.frame(
+  Model = c(
+    "Simple Linear Regression",
+    "Multiple Linear Regression",
+    "Polynomial Regression Pipeline",
+    "Linear Ridge Regression",
+    "Polynomial Ridge Regression"
+  ),
+  R_squared = c(
+    r2_simple,
+    r2_multi,
+    r2_pipeline,
+    r2_ridge_lin,
+    r2_ridge_poly
+  ),
+  RMSE = c(
+    NA,
+    NA,
+    rmse_pipeline,
+    rmse_ridge_lin,
+    rmse_ridge_poly
+  )
+)
+
+# Evaluate baseline models on the testing data
+pred_simple <- predict(
+  lm_smoker,
+  newdata = test_data
+)
+
+pred_multiple <- predict(
+  lm_multi,
+  newdata = test_data
+)
+
+regression_results$R_squared[1] <-
+  1 - sum((y_test - pred_simple)^2) /
+  sum((y_test - mean(y_test))^2)
+
+regression_results$R_squared[2] <-
+  1 - sum((y_test - pred_multiple)^2) /
+  sum((y_test - mean(y_test))^2)
+
+regression_results$RMSE[1] <-
+  sqrt(mean((y_test - pred_simple)^2))
+
+regression_results$RMSE[2] <-
+  sqrt(mean((y_test - pred_multiple)^2))
+
+print(
+  regression_results %>%
+    arrange(desc(R_squared))
+)
+```
+
+The comparison table shows how the different regression techniques perform when predicting insurance charges.
+
+A higher R-squared and a lower RMSE generally indicate better predictive performance.
+
+### Step 2: Identify and save the best regression model
+
+I select the regression model with the highest testing R-squared and save the model together with its required prediction information.
+
+```{r m2_g_save_regression}
+model_objects <- list(
+  "Simple Linear Regression" = lm_smoker,
+  "Multiple Linear Regression" = lm_multi,
+  "Polynomial Regression Pipeline" = pipe_poly_lm,
+  "Linear Ridge Regression" = ridge_linear,
+  "Polynomial Ridge Regression" = ridge_poly
+)
+
+best_index <- which.max(
+  regression_results$R_squared
+)
+
+best_regression_name <- regression_results$Model[
+  best_index
+]
+
+best_regression_model <- model_objects[[
+  best_regression_name
+]]
+
+best_regression <- list(
+  model = best_regression_model,
+  model_name = best_regression_name,
+  test_R_squared = regression_results$R_squared[best_index],
+  test_RMSE = regression_results$RMSE[best_index],
+  predictors = names(df_m2)[names(df_m2) != "charges"]
+)
+
+saveRDS(
+  best_regression,
+  file = "models/Apio_RegressionModel.rds"
+)
+
+cat(
+  "Best regression model:",
+  best_regression_name, "\n"
+)
+
+cat("Regression model saved successfully.\n")
+```
+
+The model with the highest testing R-squared is selected as the best regression model and saved for future use.
+
+### Step 3: Save the classification model
+
+After evaluating the decision tree, I save the classification model together with the threshold used to separate high-cost and low-cost policyholders.
+
+```{r m2_g_save_classification}
+best_classification <- list(
+  model = classification_model,
+  threshold = cost_threshold,
+  positive_class = "High-Cost",
+  test_accuracy = unname(
+    conf_matrix$overall["Accuracy"]
+  )
+)
+
+saveRDS(
+  best_classification,
+  file = "models/Apio_ClassificationModel.rds"
+)
+
+cat("Classification model saved successfully.\n")
+```
+
+The saved classification model can be reloaded and used to classify new policyholder records.
+
+### Step 4: Confirm that the model files were saved
+
+Finally, I check that both model files exist in the working directory.
+
+```{r m2_g_verify}
+file.exists("models/Apio_RegressionModel.rds")
+
+file.exists("models/Apio_ClassificationModel.rds")
+```
+
+Both saved model files are required for the final project submission.
+
+---
+
+## Milestone 2 Conclusion
+
+In this milestone, I developed and evaluated different regression and classification models using the cleaned medical insurance dataset.
+
+Simple and multiple linear regression were used to examine how different policyholder characteristics influence annual insurance charges. A polynomial regression pipeline and Ridge regression models were also developed to investigate whether feature transformation and regularisation improve prediction performance.
+
+A decision tree classification model was built to separate policyholders into high-cost and low-cost groups using the median training insurance charge as the classification threshold.
+
+The models were evaluated using appropriate performance measures, including R-squared, RMSE, accuracy, precision and recall. The best-performing regression and classification models were then saved as RDS files for use in the remaining milestones.
+
+Overall, this milestone demonstrates how regression and classification techniques can support the prediction of medical insurance charges and the identification of potentially high-cost policyholders.
+
+
+## Milestone 3: Unsupervised Clustering and Risk Pool Profiling
+
+In this milestone, I use unsupervised learning to group policyholders into different risk segments based on their characteristics. I apply feature scaling, the Elbow Method and Silhouette Analysis to determine a suitable number of clusters. I then use k-means clustering to identify groups of policyholders and compare their average insurance charges, smoking rates, BMI and age.
+
+The purpose is to identify the highest-cost group and understand the characteristics associated with higher insurance charges. These findings can help support better risk assessment and targeted wellness programmes.
+
+---
+
+### 3(a) Reload Dataset, Select Features and Scale Attributes
+
+#### Step 1: Load the required libraries
+
+I first load the packages needed for clustering, data manipulation and visualisation.
+
+```{r m3_setup, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(cluster)
+library(factoextra)
+```
+
+#### Step 2: Reload the cleaned dataset
+
+I reload the cleaned dataset saved in Milestone 1 to ensure that clustering uses the verified records.
+
+```{r m3_a_reload}
+df_m3 <- readRDS("data/processed/Apio_Data.rds")
+
+# Display the first three records
+head(df_m3, 3)
+
+# Check the dataset dimensions
+dim(df_m3)
+```
+
+The cleaned dataset is now available for clustering.
+
+#### Step 3: Select and scale the clustering attributes
+
+K-means uses distances to group observations. Therefore, variables with larger numerical values could dominate the clustering process if they are not scaled.
+
+I select age, BMI, number of children, smoking status and insurance charges. I exclude gender and region because their numerical codes represent categories rather than continuous measurements.
+
+I then standardize the selected variables so that they have a mean of approximately zero and a standard deviation of one.
+
+```{r m3_a_scale}
+# Select the attributes for clustering
+cluster_features <- df_m3 %>%
+  select(age, bmi, no_of_children, smoker, charges)
+
+# Standardize the selected attributes
+scaled_features <- scale(cluster_features)
+
+# Check the means
+round(colMeans(scaled_features), 4)
+
+# Check the standard deviations
+round(apply(scaled_features, 2, sd), 4)
+```
+
+The results should show means close to zero and standard deviations equal to one. This ensures that the selected variables contribute on a comparable scale to the clustering process.
+
+---
+
+### 3(b) Determine the Optimal Number of Clusters (k)
+
+#### Step 1: Apply the Elbow Method
+
+I use the Elbow Method to examine how the total within-cluster sum of squares changes as the number of clusters increases from 1 to 8.
+
+The best number of clusters is usually found around the point where the reduction in within-cluster variation begins to slow down.
+
+```{r m3_b_elbow}
+set.seed(123)
+
+fviz_nbclust(
+  scaled_features,
+  kmeans,
+  method = "wss",
+  k.max = 8,
+  nstart = 25
+) +
+  labs(
+    title = "Elbow Method for Selecting the Number of Clusters",
+    x = "Number of Clusters (k)",
+    y = "Total Within-Cluster Sum of Squares"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+The plot helps identify the point where adding more clusters produces smaller improvements in grouping the policyholders.
+
+#### Step 2: Apply Silhouette Analysis
+
+I also use the average silhouette score to measure how well each policyholder fits within its assigned cluster.
+
+A higher average silhouette score generally indicates better separation between clusters.
+
+```{r m3_b_silhouette}
+set.seed(123)
+
+# Calculate the distance matrix once
+distance_matrix <- dist(scaled_features)
+
+# Calculate silhouette scores for k = 2 to 8
+sil_scores <- sapply(2:8, function(k) {
+
+  km_temp <- kmeans(
+    scaled_features,
+    centers = k,
+    nstart = 25
+  )
+
+  ss <- silhouette(
+    km_temp$cluster,
+    distance_matrix
+  )
+
+  mean(ss[, 3])
+})
+
+# Display the silhouette results
+sil_df <- data.frame(
+  k = 2:8,
+  Avg_Silhouette = round(sil_scores, 4)
+)
+
+print(sil_df)
+
+# Plot the silhouette results
+fviz_nbclust(
+  scaled_features,
+  kmeans,
+  method = "silhouette",
+  k.max = 8,
+  nstart = 25
+) +
+  labs(
+    title = "Average Silhouette Width",
+    x = "Number of Clusters (k)",
+    y = "Average Silhouette Width"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+#### Step 3: Select the number of clusters
+
+I use the Elbow Method and Silhouette Analysis together to select a suitable number of clusters.
+
+The Elbow Method helps identify where improvements in clustering begin to slow down, while the silhouette score measures how well the observations are separated.
+
+I also consider whether the resulting clusters provide meaningful groups for insurance risk analysis.
+
+```{r m3_b_select_k}
+# Find the number of clusters with the highest silhouette score
+best_silhouette_k <- sil_df$k[
+  which.max(sil_df$Avg_Silhouette)
+]
+
+cat("Number of clusters with the highest silhouette score:",
+    best_silhouette_k, "\n")
+```
+
+The silhouette result provides a useful starting point. The final number of clusters will also be considered alongside the Elbow plot and the usefulness of the resulting risk segments.
+
+---
+
+### 3(c) Fit the K-Means Clustering Model and Profile the Clusters
+
+#### Step 1: Fit the final k-means model
+
+Based on the Elbow Method and silhouette results, I select three clusters for the initial risk segmentation. This choice will be reviewed against the clustering results to ensure that the groups are meaningful.
+
+```{r m3_c_fit}
+set.seed(123)
+
+optimal_k <- 3
+
+# Fit the final k-means model
+km_model <- kmeans(
+  scaled_features,
+  centers = optimal_k,
+  nstart = 50
+)
+
+# Display the number of policyholders in each cluster
+table(km_model$cluster)
+```
+
+The model assigns each policyholder to one of the three clusters based on their selected characteristics.
+
+#### Step 2: Add cluster labels to the dataset
+
+I attach the cluster assignments to the original cleaned dataset so that each policyholder can be identified by their assigned group.
+
+```{r m3_c_labels}
+df_clustered <- df_m3 %>%
+  mutate(cluster = factor(km_model$cluster))
+
+# Display the first few records
+head(df_clustered, 5)
+
+# Check the number of records in each cluster
+table(df_clustered$cluster)
+```
+
+#### Step 3: Profile each cluster
+
+I compare the clusters using their average insurance charges, median charges, smoking rates, BMI, age and number of children.
+
+This helps explain the differences between the identified policyholder groups.
+
+```{r m3_c_profile}
+cluster_profile <- df_clustered %>%
+  group_by(cluster) %>%
+  summarise(
+    Count = n(),
+    Share_Pct = round(100 * n() / nrow(df_clustered), 1),
+    Avg_Charges = round(mean(charges), 2),
+    Median_Charges = round(median(charges), 2),
+    Smoking_Rate_Pct = round(100 * mean(smoker), 1),
+    Avg_BMI = round(mean(bmi), 2),
+    Avg_Age = round(mean(age), 1),
+    Avg_Children = round(mean(no_of_children), 2),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Avg_Charges))
+
+# Display the cluster profile
+print(cluster_profile)
+```
+
+The profile table shows how the three groups differ. The cluster with the highest average charges can be examined further to understand its risk characteristics.
+
+---
+
+### 3(d) Visualize the Clusters
+
+#### Step 1: Plot BMI against insurance charges
+
+I create a scatter plot to compare BMI and insurance charges across the three clusters.
+
+```{r m3_d_scatter}
+ggplot(
+  df_clustered,
+  aes(x = bmi, y = charges, color = cluster)
+) +
+  geom_point(alpha = 0.7, size = 2) +
+  scale_color_brewer(palette = "Set1") +
+  labs(
+    title = "Policyholder Clusters Based on BMI and Insurance Charges",
+    x = "Body Mass Index (BMI)",
+    y = "Annual Insurance Charges (USD)",
+    color = "Cluster"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+The scatter plot helps show how policyholders in different clusters are distributed according to BMI and insurance charges. It also makes it easier to identify groups with relatively higher insurance costs.
+
+#### Step 2: Display the clusters using PCA
+
+I use Principal Component Analysis (PCA) to display the five selected attributes in a two-dimensional plot.
+
+This makes it easier to visually examine the separation and possible overlap between the clusters.
+
+```{r m3_d_pca}
+fviz_cluster(
+  km_model,
+  data = scaled_features,
+  geom = "point",
+  ellipse.type = "convex",
+  palette = "Set1",
+  ggtheme = theme_minimal(base_size = 12),
+  main = "PCA Projection of Policyholder Clusters"
+)
+```
+
+The PCA plot provides another way of examining the cluster distribution. The amount of separation or overlap helps explain how distinct the identified groups are.
+
+---
+
+### 3(e) Save the Clustered Dataset and Clustering Model
+
+#### Step 1: Save the clustered dataset
+
+I save the dataset with the additional cluster column. This allows the next milestone to use the cluster information without repeating the clustering process.
+
+```{r m3_e_save_data}
+saveRDS(
+  df_clustered,
+  file = "data/processed/Apio_Data_Clustered.rds"
+)
+
+cat("Clustered dataset saved successfully.\n")
+```
+
+#### Step 2: Save the fitted clustering model
+
+I also save the fitted k-means model together with the scaling information and selected attributes. This information is important when applying the same clustering process to new records.
+
+```{r m3_e_save_model}
+clustering_bundle <- list(
+  model = km_model,
+  center = attr(scaled_features, "scaled:center"),
+  scale = attr(scaled_features, "scaled:scale"),
+  features = colnames(cluster_features),
+  optimal_k = optimal_k
+)
+
+saveRDS(
+  clustering_bundle,
+  file = "models/Apio_ClusteringModel.rds"
+)
+
+cat("Clustering model saved successfully.\n")
+```
+
+#### Step 3: Confirm that the files were saved
+
+```{r m3_e_verify}
+file.exists("data/processed/Apio_Data_Clustered.rds")
+file.exists("models/Apio_ClusteringModel.rds")
+```
+
+Both files should return `TRUE`, confirming that they have been saved successfully.
+
+---
+
+### 3(f) Discussion: Identify the Highest-Cost Risk Segment
+
+#### Step 1: Identify the cluster with the highest average charges
+
+I use the cluster profile table to identify the group with the highest average insurance charges.
+
+```{r m3_f_top_cluster}
+top_cluster <- cluster_profile %>%
+  slice_max(
+    order_by = Avg_Charges,
+    n = 1,
+    with_ties = FALSE
+  )
+
+print(top_cluster)
+```
+
+#### Step 2: Examine the characteristics of the highest-cost cluster
+
+The highest-cost cluster is examined using its smoking rate, average BMI and average age.
+
+```{r m3_f_interpretation}
+cat("Highest-cost cluster:", as.character(top_cluster$cluster), "\n")
+
+cat("Average insurance charges:",
+    top_cluster$Avg_Charges, "\n")
+
+cat("Smoking rate:",
+    top_cluster$Smoking_Rate_Pct, "%\n")
+
+cat("Average BMI:",
+    top_cluster$Avg_BMI, "\n")
+
+cat("Average age:",
+    top_cluster$Avg_Age, "\n")
+```
+
+#### Discussion
+
+The cluster with the highest average insurance charges represents the highest-cost policyholder segment in this analysis.
+
+Its smoking rate, average BMI and average age help explain the characteristics associated with higher insurance costs. These results can help insurance providers understand differences between policyholder groups and develop more appropriate risk assessment and wellness programmes.
+
+However, clustering identifies similarities and relationships within the data. It does not prove that smoking, BMI or age directly causes higher insurance charges.
+
+---
+
+### Milestone 3 Conclusion
+
+In this milestone, I applied unsupervised learning to group policyholders into different risk segments using k-means clustering. I standardized the selected attributes and used the Elbow Method and Silhouette Analysis to examine a suitable number of clusters.
+
+The resulting clusters were profiled using average insurance charges, smoking rate, BMI, age and number of children. Visualisations were also used to examine how the groups were distributed.
+
+The highest-cost cluster was identified from its average insurance charges and examined further using its main characteristics. Finally, the clustered dataset and fitted clustering model were saved for use in Milestone 4.
+
+Overall, this milestone demonstrates how clustering can help identify different policyholder risk groups and provide useful information for insurance risk profiling.
+
+
+## Milestone 4: Text Generation, Cleaning, and Feature Extraction
+
+In this milestone, I extend the structured medical insurance dataset by generating synthetic insurance intake notes for each policyholder. These notes describe information such as age, gender, smoking status, region, BMI and number of children.
+
+I then clean the generated text, examine frequently used words through word clouds and extract numerical information from the notes. Finally, I add the extracted features to the original dataset and compare the performance of models with and without the text-derived features.
+
+The aim is to determine whether text mining provides useful additional information for predicting insurance charges and identifying high-cost policyholders.
+
+---
+
+### 4(a) Generate Varied Free-Text Intake Notes
+
+#### Step 1: Load the required libraries
+
+I first load the packages needed for text generation, text cleaning, word clouds and machine learning.
+
+```{r m4_setup, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(tm)
+library(SnowballC)
+library(wordcloud)
+library(RColorBrewer)
+library(caret)
+library(glmnet)
+library(rpart)
+```
+
+These packages provide the functions required to process text, visualize word frequencies and evaluate predictive models.
+
+#### Step 2: Reload the clustered dataset
+
+I reload the dataset saved in Milestone 3. This allows me to continue working with the original policyholder information and the assigned cluster labels.
+
+```{r m4_a_reload}
+df_m4 <- readRDS("data/processed/Apio_Data_Clustered.rds")
+
+# Check the dataset
+cat("Number of rows:", nrow(df_m4), "\n")
+cat("Number of columns:", ncol(df_m4), "\n")
+
+head(df_m4, 3)
+```
+
+The dataset is now available with the original attributes and the cluster assignment.
+
+#### Step 3: Create a function for generating intake notes
+
+I create a function called `generate_intake_note()` to produce different descriptions of each policyholder.
+
+The function uses alternative words and phrases for age, gender, smoking status, region, BMI and number of children. This makes the generated notes less repetitive.
+
+```{r m4_a_function}
+generate_intake_note <- function(age, gender, bmi,
+                                 no_of_children, smoker, region) {
+
+  # Age descriptions
+  age_phrase <- sample(c(
+    paste0(age, "-year-old"),
+    paste0("aged ", age, " years")
+  ), 1)
+
+  # Gender descriptions
+  gender_phrase <- if (gender == 1) {
+    sample(c("male applicant", "man"), 1)
+  } else {
+    sample(c("female applicant", "woman"), 1)
+  }
+
+  # Smoking descriptions
+  smoker_phrase <- if (smoker == 1) {
+    sample(c(
+      "active tobacco smoker",
+      "current smoker",
+      "reports regular smoking"
+    ), 1)
+  } else {
+    sample(c(
+      "non-smoker",
+      "does not smoke",
+      "tobacco-free individual"
+    ), 1)
+  }
+
+  # Region descriptions
+  region_phrase <- switch(
+    as.character(region),
+    "1" = sample(c("from region one", "residing in area one"), 1),
+    "2" = sample(c("from region two", "residing in area two"), 1),
+    "3" = sample(c("from region three", "residing in area three"), 1),
+    "4" = sample(c("from region four", "residing in area four"), 1),
+    paste("from region", region)
+  )
+
+  # BMI descriptions
+  bmi_category <- if (bmi < 18.5) {
+    sample(c("underweight profile", "low BMI category"), 1)
+  } else if (bmi < 25) {
+    sample(c("normal weight range", "healthy BMI category"), 1)
+  } else if (bmi < 30) {
+    sample(c("overweight range", "elevated BMI category"), 1)
+  } else {
+    sample(c("obese weight category", "high BMI category"), 1)
+  }
+
+  bmi_phrase <- sample(c(
+    paste0("with a BMI of ", bmi, " (", bmi_category, ")"),
+    paste0("recording ", bmi_category, " at BMI ", bmi)
+  ), 1)
+
+  # Number of children descriptions
+  child_phrase <- if (no_of_children == 0) {
+    sample(c("with no dependents", "with zero children"), 1)
+  } else if (no_of_children == 1) {
+    sample(c("and one dependent child", "supporting one child"), 1)
+  } else {
+    sample(c(
+      paste0("and ", no_of_children, " dependent children"),
+      paste0("supporting ", no_of_children, " children")
+    ), 1)
+  }
+
+  # Combine all descriptions into one note
+  paste(
+    "Policyholder is a",
+    age_phrase,
+    gender_phrase,
+    smoker_phrase,
+    region_phrase,
+    bmi_phrase,
+    child_phrase
+  )
+}
+```
+
+The function provides different descriptions for each attribute while retaining the original policyholder information.
+
+#### Step 4: Generate intake notes for all policyholders
+
+I apply the function to every row in the dataset. A fixed random seed is used to make the generated notes reproducible.
+
+```{r m4_a_apply}
+set.seed(123)
+
+df_notes <- df_m4 %>%
+  rowwise() %>%
+  mutate(
+    intake_note = generate_intake_note(
+      age,
+      gender,
+      bmi,
+      no_of_children,
+      smoker,
+      region
+    )
+  ) %>%
+  ungroup()
+
+# Display four sample notes
+df_notes %>%
+  select(age, gender, smoker, bmi, region, intake_note) %>%
+  head(4)
+```
+
+Each policyholder now has a generated insurance intake note.
+
+#### Step 5: Save the dataset containing intake notes
+
+I save the new dataset so that the generated text can be reused in the following sections.
+
+```{r m4_a_save}
+saveRDS(
+  df_notes,
+  file = "data/processed/Apio_Data_WithNotes.rds"
+)
+
+stopifnot(file.exists("data/processed/Apio_Data_WithNotes.rds"))
+
+cat("Apio_Data_WithNotes.rds saved successfully.\n")
+```
+
+---
+
+### 4(b) Clean the Generated Intake Notes
+
+#### Step 1: Create a text-cleaning function
+
+Before analysing the notes, I clean the text by converting it to lowercase, removing punctuation, numbers and unnecessary words, and applying stemming.
+
+I preserve the words `no` and `not` because they are important when describing smoking status. Removing them could change the meaning of a sentence such as "does not smoke".
+
+```{r m4_b_clean}
+clean_corpus <- function(text_vec) {
+
+  corp <- VCorpus(VectorSource(text_vec))
+
+  # Convert text to lowercase
+  corp <- tm_map(corp, content_transformer(tolower))
+
+  # Remove punctuation and numbers
+  corp <- tm_map(corp, removePunctuation)
+  corp <- tm_map(corp, removeNumbers)
+
+  # Preserve important negative words
+  stop_words <- setdiff(
+    stopwords("english"),
+    c("no", "not")
+  )
+
+  # Remove unnecessary words
+  extra_words <- c(
+    "policyholder",
+    "bmi",
+    "year",
+    "years",
+    "applicant",
+    "region",
+    "area"
+  )
+
+  corp <- tm_map(
+    corp,
+    removeWords,
+    c(stop_words, extra_words)
+  )
+
+  # Remove extra spaces
+  corp <- tm_map(corp, stripWhitespace)
+
+  # Apply stemming
+  corp <- tm_map(corp, stemDocument)
+
+  # Return cleaned text
+  sapply(corp, function(x) as.character(content(x)))
+}
+
+# Apply the cleaning function
+df_notes <- df_notes %>%
+  mutate(
+    cleaned_note = trimws(clean_corpus(intake_note))
+  )
+
+# Compare original and cleaned notes
+df_notes %>%
+  select(intake_note, cleaned_note) %>%
+  head(4)
+```
+
+The cleaned notes are now more consistent and suitable for word-frequency analysis.
+
+#### Step 2: Check the cleaned text
+
+I check whether any generated notes are missing after cleaning.
+
+```{r m4_b_check}
+sum(is.na(df_notes$cleaned_note))
+
+head(df_notes$cleaned_note, 5)
+```
+
+The results help confirm that the text-cleaning process has produced usable notes.
+
+---
+
+### 4(c) Visualize Word Frequencies Using Word Clouds
+
+#### Step 1: Create a function for calculating word frequencies
+
+I create a helper function that counts how frequently each word appears in a collection of cleaned notes.
+
+```{r m4_c_frequency}
+get_word_freqs <- function(cleaned_texts) {
+
+  corp <- VCorpus(VectorSource(cleaned_texts))
+
+  tdm <- TermDocumentMatrix(corp)
+
+  word_matrix <- as.matrix(tdm)
+
+  word_freq <- sort(
+    rowSums(word_matrix),
+    decreasing = TRUE
+  )
+
+  data.frame(
+    word = names(word_freq),
+    frequency = as.numeric(word_freq)
+  )
+}
+```
+
+This function will be used to calculate word frequencies for different policyholder groups.
+
+#### Step 2: Compare smokers and non-smokers
+
+I separate the notes into smokers and non-smokers using the original smoking status column. I then generate two word clouds to compare the frequently used terms.
+
+```{r m4_c_smoker_wordcloud, fig.width=10, fig.height=5}
+smoker_freqs <- get_word_freqs(
+  df_notes$cleaned_note[df_notes$smoker == 1]
+)
+
+nonsmoker_freqs <- get_word_freqs(
+  df_notes$cleaned_note[df_notes$smoker == 0]
+)
+
+par(mfrow = c(1, 2), mar = c(1, 1, 3, 1))
+
+set.seed(123)
+
+wordcloud(
+  words = smoker_freqs$word,
+  freq = smoker_freqs$frequency,
+  min.freq = 2,
+  max.words = 40,
+  random.order = FALSE,
+  colors = brewer.pal(8, "OrRd")[4:8]
+)
+
+title("Smokers")
+
+set.seed(123)
+
+wordcloud(
+  words = nonsmoker_freqs$word,
+  freq = nonsmoker_freqs$frequency,
+  min.freq = 2,
+  max.words = 40,
+  random.order = FALSE,
+  colors = brewer.pal(8, "Blues")[4:8]
+)
+
+title("Non-Smokers")
+
+par(mfrow = c(1, 1))
+```
+
+The word clouds show the most frequently used terms in the generated notes for each smoking group. They help illustrate how the descriptions differ between smokers and non-smokers.
+
+#### Step 3: Compare word frequencies across regions
+
+I also compare the generated notes across the four region codes to examine the frequency of words used in each group.
+
+```{r m4_c_region_wordcloud, fig.width=10, fig.height=8}
+region_names <- c(
+  "1" = "Region 1",
+  "2" = "Region 2",
+  "3" = "Region 3",
+  "4" = "Region 4"
+)
+
+par(mfrow = c(2, 2), mar = c(1, 1, 3, 1))
+
+for (r in c("1", "2", "3", "4")) {
+
+  reg_freqs <- get_word_freqs(
+    df_notes$cleaned_note[
+      as.character(df_notes$region) == r
+    ]
+  )
+
+  set.seed(123)
+
+  wordcloud(
+    words = reg_freqs$word,
+    freq = reg_freqs$frequency,
+    min.freq = 2,
+    max.words = 35,
+    random.order = FALSE,
+    colors = brewer.pal(8, "Dark2")
+  )
+
+  title(region_names[r])
+}
+
+par(mfrow = c(1, 1))
+```
+
+The regional word clouds provide a visual comparison of the terms appearing in each group.
+
+#### Step 4: Display the most frequent words
+
+To support the word clouds with numerical results, I display the ten most frequently used terms in the complete text corpus.
+
+```{r m4_c_top_words}
+all_word_freqs <- get_word_freqs(df_notes$cleaned_note)
+
+top_words <- all_word_freqs %>%
+  slice_max(
+    order_by = frequency,
+    n = 10
+  )
+
+print(top_words)
+```
+
+The table provides a clearer numerical summary of the most common terms in the generated notes.
+
+---
+
+### 4(d) Extract Numerical Features from the Intake Notes
+
+#### Step 1: Extract age, BMI and number of children
+
+In this section, I convert information from the generated text into numerical features that can be used in machine learning.
+
+I extract age, BMI and number of children directly from the original `intake_note` text using regular expressions.
+
+This is important because the extracted values come from the text rather than being copied from the original structured columns.
+
+```{r m4_d_extract}
+# Extract age from the intake note
+age_match <- stringr::str_match(
+  df_notes$intake_note,
+  "(\\d+)-year-old|aged\\s+(\\d+)\\s+years"
+)
+
+age_from_text <- dplyr::coalesce(
+  as.numeric(age_match[, 2]),
+  as.numeric(age_match[, 3])
+)
+
+# Extract BMI from the intake note
+bmi_match <- stringr::str_match(
+  df_notes$intake_note,
+  "BMI\\s+(?:of\\s+)?([0-9]+\\.?[0-9]*)"
+)
+
+bmi_from_text <- as.numeric(bmi_match[, 2])
+
+# Extract number of children
+child_text <- df_notes$intake_note
+
+children_from_text <- case_when(
+
+  str_detect(
+    child_text,
+    regex("no dependents|zero children", ignore_case = TRUE)
+  ) ~ 0,
+
+  str_detect(
+    child_text,
+    regex("one dependent child|one child", ignore_case = TRUE)
+  ) ~ 1,
+
+  TRUE ~ NA_real_
+)
+
+# Extract numerical values for larger family sizes
+child_match <- str_match(
+  child_text,
+  "(\\d+) dependent children|supporting (\\d+) children"
+)
+
+children_from_text <- coalesce(
+  children_from_text,
+  as.numeric(child_match[, 2]),
+  as.numeric(child_match[, 3])
+)
+
+# Add extracted features to the dataset
+df_notes <- df_notes %>%
+  mutate(
+    age_from_text = age_from_text,
+    bmi_from_text = bmi_from_text,
+    children_from_text = children_from_text
+  )
+
+# Display extracted features
+df_notes %>%
+  select(
+    intake_note,
+    age_from_text,
+    bmi_from_text,
+    children_from_text
+  ) %>%
+  head(10)
+```
+
+The extracted values should match the corresponding information in the original structured dataset.
+
+#### Step 2: Check the extracted features
+
+I check for missing values and compare the extracted values with the original attributes.
+
+```{r m4_d_verify}
+# Check missing extracted values
+colSums(
+  is.na(
+    df_notes %>%
+      select(
+        age_from_text,
+        bmi_from_text,
+        children_from_text
+      )
+  )
+)
+
+# Compare extracted and original values
+extraction_check <- df_notes %>%
+  summarise(
+    Age_Matches = sum(age == age_from_text),
+    BMI_Matches = sum(abs(bmi - bmi_from_text) < 0.0001),
+    Children_Matches = sum(
+      no_of_children == children_from_text
+    ),
+    Total_Records = n()
+  )
+
+print(extraction_check)
+```
+
+The comparison checks whether the information extracted from the notes agrees with the original dataset.
+
+If the extracted values match the original values, this confirms that the text-processing function has successfully recovered the information contained in the notes.
+
+#### Step 3: Extract smoking status from text
+
+I also convert the smoking descriptions into a numerical variable. This allows the generated smoking information to be included in the model comparison.
+
+```{r m4_d_smoking}
+df_notes <- df_notes %>%
+  mutate(
+    smoker_from_text = case_when(
+      str_detect(
+        intake_note,
+        regex(
+          "non-smoker|does not smoke|tobacco-free",
+          ignore_case = TRUE
+        )
+      ) ~ 0,
+
+      TRUE ~ 1
+    )
+  )
+
+# Compare extracted and original smoking status
+table(
+  Original = df_notes$smoker,
+  Extracted = df_notes$smoker_from_text
+)
+```
+
+This provides another numerical feature extracted from the generated notes.
+
+---
+
+### 4(e) Re-evaluate Models Using Text-Derived Features
+
+#### Step 1: Prepare the final dataset
+
+I prepare the dataset containing both the original structured attributes and the extracted text features.
+
+I also convert gender and region into factors because their numerical codes represent categories.
+
+```{r m4_e_prepare}
+df_final <- df_notes %>%
+  mutate(
+    gender = factor(gender),
+    region = factor(region)
+  )
+
+# Check the final dataset
+dim(df_final)
+
+head(df_final, 3)
+```
+
+The dataset now contains the original policyholder information, generated notes, cleaned notes and extracted numerical features.
+
+#### Step 2: Divide the data into training and testing sets
+
+To make a fair comparison, I use the same 80/20 training and testing approach used in Milestone 2.
+
+```{r m4_e_split}
+set.seed(123)
+
+train_index <- createDataPartition(
+  df_final$charges,
+  p = 0.80,
+  list = FALSE
+)
+
+train_data <- df_final[train_index, ]
+
+test_data <- df_final[-train_index, ]
+
+cat("Training records:", nrow(train_data), "\n")
+cat("Testing records:", nrow(test_data), "\n")
+```
+
+The same training and testing records will be used for both the structured-data models and the text-enhanced models.
+
+#### Step 3: Prepare the regression features
+
+I create two sets of predictors.
+
+The first uses the original structured attributes. The second includes the extracted text features.
+
+This allows me to examine whether adding text-derived information changes regression performance.
+
+```{r m4_e_regression_features}
+# Structured-data formula
+base_formula <- ~ age + gender + bmi +
+  no_of_children + smoker + region
+
+# Structured data plus extracted text features
+text_formula <- ~ age + gender + bmi +
+  no_of_children + smoker + region +
+  age_from_text + bmi_from_text +
+  children_from_text + smoker_from_text
+
+# Create training matrices
+x_train_base <- model.matrix(
+  base_formula,
+  data = train_data
+)[, -1, drop = FALSE]
+
+x_train_text <- model.matrix(
+  text_formula,
+  data = train_data
+)[, -1, drop = FALSE]
+
+# Create testing matrices
+x_test_base <- model.matrix(
+  base_formula,
+  data = test_data
+)[, -1, drop = FALSE]
+
+x_test_text <- model.matrix(
+  text_formula,
+  data = test_data
+)[, -1, drop = FALSE]
+
+# Target variable
+y_train <- train_data$charges
+y_test <- test_data$charges
+```
+
+#### Step 4: Fit and evaluate the regression models
+
+I use Ridge Regression to compare the original structured attributes with the additional text-derived features.
+
+Both models use the same training data, test data and penalty setting.
+
+```{r m4_e_regression}
+set.seed(123)
+
+# Ridge model using structured attributes
+ridge_base <- glmnet(
+  x_train_base,
+  y_train,
+  alpha = 0,
+  lambda = 0.1,
+  standardize = TRUE
+)
+
+# Ridge model using structured and text attributes
+ridge_text <- glmnet(
+  x_train_text,
+  y_train,
+  alpha = 0,
+  lambda = 0.1,
+  standardize = TRUE
+)
+
+# Make predictions
+pred_base <- as.numeric(
+  predict(
+    ridge_base,
+    newx = x_test_base,
+    s = 0.1
+  )
+)
+
+pred_text <- as.numeric(
+  predict(
+    ridge_text,
+    newx = x_test_text,
+    s = 0.1
+  )
+)
+
+# Calculate evaluation metrics
+calculate_metrics <- function(actual, predicted) {
+
+  rmse <- sqrt(mean((actual - predicted)^2))
+
+  r_squared <- 1 -
+    sum((actual - predicted)^2) /
+    sum((actual - mean(actual))^2)
+
+  data.frame(
+    RMSE = round(rmse, 2),
+    R_Squared = round(r_squared, 4)
+  )
+}
+
+# Compare both models
+regression_comparison <- bind_rows(
+
+  cbind(
+    Model = "Structured Data",
+    calculate_metrics(y_test, pred_base)
+  ),
+
+  cbind(
+    Model = "Structured Data + Text Features",
+    calculate_metrics(y_test, pred_text)
+  )
+)
+
+print(regression_comparison)
+```
+
+The RMSE measures the average prediction error, while R-squared indicates how much variation in insurance charges is explained by the predictions.
+
+A lower RMSE and higher R-squared generally indicate better predictive performance.
+
+#### Step 5: Prepare classification data
+
+I use the median insurance charge from the training data as the threshold for identifying high-cost and low-cost policyholders.
+
+The same threshold is applied to both the training and testing datasets.
+
+```{r m4_e_class_prepare}
+# Calculate threshold using training data only
+high_cost_threshold <- median(train_data$charges)
+
+# Create high-cost and low-cost categories
+train_data <- train_data %>%
+  mutate(
+    cost_group = factor(
+      ifelse(
+        charges >= high_cost_threshold,
+        "High-Cost",
+        "Low-Cost"
+      ),
+      levels = c("Low-Cost", "High-Cost")
+    )
+  )
+
+test_data <- test_data %>%
+  mutate(
+    cost_group = factor(
+      ifelse(
+        charges >= high_cost_threshold,
+        "High-Cost",
+        "Low-Cost"
+      ),
+      levels = c("Low-Cost", "High-Cost")
+    )
+  )
+
+cat("High-cost threshold:", high_cost_threshold, "\n")
+```
+
+This ensures that the classification models use a consistent definition of high-cost policyholders.
+
+#### Step 6: Fit and evaluate the classification models
+
+I use decision trees to compare classification performance before and after adding the extracted text features.
+
+```{r m4_e_classification}
+# Model using structured attributes
+tree_base <- rpart(
+  cost_group ~ age + gender + bmi +
+    no_of_children + smoker + region,
+  data = train_data,
+  method = "class",
+  control = rpart.control(cp = 0.01, maxdepth = 5)
+)
+
+# Model using structured and text features
+tree_text <- rpart(
+  cost_group ~ age + gender + bmi +
+    no_of_children + smoker + region +
+    age_from_text + bmi_from_text +
+    children_from_text + smoker_from_text,
+  data = train_data,
+  method = "class",
+  control = rpart.control(cp = 0.01, maxdepth = 5)
+)
+
+# Predict using both models
+class_pred_base <- predict(
+  tree_base,
+  newdata = test_data,
+  type = "class"
+)
+
+class_pred_text <- predict(
+  tree_text,
+  newdata = test_data,
+  type = "class"
+)
+
+# Confusion matrix for structured-data model
+conf_base <- confusionMatrix(
+  data = class_pred_base,
+  reference = test_data$cost_group,
+  positive = "High-Cost"
+)
+
+# Confusion matrix for text-enhanced model
+conf_text <- confusionMatrix(
+  data = class_pred_text,
+  reference = test_data$cost_group,
+  positive = "High-Cost"
+)
+
+# Display both confusion matrices
+conf_base
+conf_text
+```
+
+The confusion matrices show how accurately each model identifies high-cost and low-cost policyholders.
+
+#### Step 7: Compare classification performance
+
+I extract accuracy, sensitivity and F1-score from both models to make the comparison easier.
+
+```{r m4_e_class_comparison}
+classification_comparison <- data.frame(
+  Model = c(
+    "Structured Data",
+    "Structured Data + Text Features"
+  ),
+
+  Accuracy = c(
+    as.numeric(conf_base$overall["Accuracy"]),
+    as.numeric(conf_text$overall["Accuracy"])
+  ),
+
+  Sensitivity = c(
+    as.numeric(conf_base$byClass["Sensitivity"]),
+    as.numeric(conf_text$byClass["Sensitivity"])
+  ),
+
+  F1_Score = c(
+    as.numeric(conf_base$byClass["F1"]),
+    as.numeric(conf_text$byClass["F1"])
+  )
+)
+
+classification_comparison <- classification_comparison %>%
+  mutate(
+    across(
+      c(Accuracy, Sensitivity, F1_Score),
+      ~ round(.x, 4)
+    )
+  )
+
+print(classification_comparison)
+```
+
+These results help determine whether the additional text features improve the identification of high-cost policyholders.
+
+#### Step 8: Save the final dataset and models
+
+I save the final dataset containing the generated notes, cleaned text and extracted numerical features.
+
+I also save the fitted regression and classification models for future use.
+
+```{r m4_e_save}
+# Save the final dataset
+saveRDS(
+  df_final,
+  file = "data/processed/Apio_Final_Data.rds"
+)
+
+# Save the fitted models and supporting information
+text_models <- list(
+  regression_base = ridge_base,
+  regression_text = ridge_text,
+  classification_base = tree_base,
+  classification_text = tree_text,
+  regression_comparison = regression_comparison,
+  classification_comparison = classification_comparison,
+  high_cost_threshold = high_cost_threshold
+)
+
+saveRDS(
+  text_models,
+  file = "models/Apio_Text_Enhanced_Models.rds"
+)
+
+# Verify saved files
+file.exists("data/processed/Apio_Final_Data.rds")
+file.exists("models/Apio_Text_Enhanced_Models.rds")
+```
+
+Both files should return `TRUE`, confirming that they have been saved successfully.
+
+---
+
+### 4(f) Discussion and Interpretation of Results
+
+#### Step 1: Compare the regression results
+
+The regression comparison shows whether adding text-derived features changes the prediction of insurance charges.
+
+I examine the RMSE and R-squared values to determine which model performs better on the test data.
+
+#### Step 2: Compare the classification results
+
+The classification comparison shows whether the additional text features improve the identification of high-cost policyholders.
+
+I examine accuracy, sensitivity and F1-score to understand the differences between the two models.
+
+#### Step 3: Discuss whether text mining adds new information
+
+The intake notes in this project were generated from information already available in the structured dataset. Therefore, the extracted text features mainly represent information that was already known.
+
+If the text-enhanced models perform better, this does not necessarily mean that the text contains completely new information. The improvement may result from how the additional variables are represented in the model.
+
+If the performance remains similar, this suggests that the generated text features provide little additional predictive value beyond the original structured attributes.
+
+#### Milestone 4 Conclusion
+
+In this milestone, I generated synthetic insurance intake notes from the structured medical insurance dataset. I cleaned the notes, examined frequently used terms using word clouds and extracted numerical features from the generated text.
+
+The extracted features were added to the original dataset and used to evaluate regression and classification models. Their performance was compared with models using only the original structured attributes.
+
+The comparison helps determine whether the text-derived features improve prediction or mainly repeat information already available in the dataset.
+
+Finally, the completed dataset and fitted models were saved for use in Milestone 5.
+
+
+
+## Milestone 5: Ensemble Modelling and Project Summary
+
+In this final milestone, I use ensemble learning techniques to determine whether combining multiple decision trees can improve the prediction of insurance charges. I apply bagging and boosting, compare their performance with the best regression model from Milestone 2, and save the best-performing ensemble model.
+
+### 5(a) Reload the Final Dataset and Select the Target Variable
+
+#### Step 1: Load the required libraries
+
+```{r m5_setup, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(caret)
+library(glmnet)
+library(randomForest)
+library(gbm)
+```
+
+These libraries provide the tools needed for data preparation, bagging, boosting, and model evaluation.
+
+#### Step 2: Reload the final dataset
+
+I reload the final dataset saved in Milestone 4 and check its size and structure.
+
+```{r m5_a_reload}
+df_m5 <- readRDS("data/processed/Apio_Final_Data.rds")
+
+cat("Number of rows:", nrow(df_m5), "\n")
+cat("Number of columns:", ncol(df_m5), "\n")
+
+str(df_m5)
+```
+
+**Selected target variable:**
+
+The target variable is `charges`, which represents the annual insurance charges.
+
+I use regression because predicting the actual insurance charges can help an insurance company estimate appropriate premiums for different policyholders.
+
+### 5(b) Prepare the Training and Testing Data
+
+#### Step 1: Select the modelling variables
+
+I use the six structured predictors from the earlier milestones. I exclude the generated text because Milestone 4 showed that the text features mainly repeated information already available in the structured variables.
+
+```{r m5_b_variables}
+df_model <- df_m5 %>%
+  select(age, gender, bmi, no_of_children, smoker, region, charges)
+
+# Treat gender and region as categories
+df_model <- df_model %>%
+  mutate(
+    gender = as.factor(gender),
+    region = as.factor(region)
+  )
+
+summary(df_model)
+```
+
+#### Step 2: Split the data into training and testing sets
+
+I use an 80% training set and a 20% testing set. The random seed is set to 123 to make the split reproducible.
+
+```{r m5_b_split}
+set.seed(123)
+
+train_idx_m5 <- createDataPartition(
+  df_model$charges,
+  p = 0.80,
+  list = FALSE
+)
+
+train_m5 <- df_model[train_idx_m5, ]
+test_m5 <- df_model[-train_idx_m5, ]
+
+cat("Training rows:", nrow(train_m5), "\n")
+cat("Testing rows:", nrow(test_m5), "\n")
+```
+
+The training data will be used to build the models, while the testing data will be used to evaluate their performance.
+
+### 5(c) Build and Evaluate the Bagging Model
+
+#### Step 1: Train the bagging model
+
+Bagging builds several decision trees using different bootstrap samples of the training data. Their predictions are then combined to produce a final prediction.
+
+I use the `randomForest` package with all six predictors available at each split. This makes it a bagging-style random forest model.
+
+```{r m5_c_bagging}
+set.seed(123)
+
+bag_model <- randomForest(
+  charges ~ .,
+  data = train_m5,
+  ntree = 500,
+  mtry = 6,
+  importance = TRUE
+)
+
+print(bag_model)
+```
+
+#### Step 2: Examine variable importance
+
+I check which variables contribute most to the predictions.
+
+```{r m5_c_importance}
+importance(bag_model)
+
+varImpPlot(bag_model)
+```
+
+This helps identify the variables that are most useful when predicting insurance charges.
+
+#### Step 3: Evaluate the bagging model
+
+I use the testing data to generate predictions and calculate R-squared, RMSE, and MAE.
+
+```{r m5_c_evaluation}
+pred_bag <- predict(bag_model, newdata = test_m5)
+
+r2_bag <- 1 - sum((test_m5$charges - pred_bag)^2) /
+  sum((test_m5$charges - mean(test_m5$charges))^2)
+
+rmse_bag <- sqrt(mean((test_m5$charges - pred_bag)^2))
+
+mae_bag <- mean(abs(test_m5$charges - pred_bag))
+
+cat("Bagging Model Results\n")
+cat("R-squared:", round(r2_bag, 4), "\n")
+cat("RMSE:", round(rmse_bag, 2), "\n")
+cat("MAE:", round(mae_bag, 2), "\n")
+```
+
+A higher R-squared and lower RMSE and MAE indicate better predictive performance.
+
+### 5(d) Build and Evaluate the Boosting Model
+
+#### Step 1: Train the Gradient Boosting model
+
+Boosting builds decision trees one after another. Each new tree attempts to improve the errors made by the previous trees.
+
+I use 500 trees initially and apply five-fold cross-validation on the training data to identify the best number of boosting iterations.
+
+```{r m5_d_boosting}
+set.seed(123)
+
+boost_model <- gbm(
+  formula = charges ~ .,
+  data = train_m5,
+  distribution = "gaussian",
+  n.trees = 500,
+  interaction.depth = 3,
+  shrinkage = 0.03,
+  n.minobsinnode = 10,
+  cv.folds = 5,
+  verbose = FALSE
+)
+
+best_trees <- gbm.perf(
+  boost_model,
+  method = "cv",
+  plot.it = FALSE
+)
+
+cat("Best number of trees:", best_trees, "\n")
+```
+
+#### Step 2: Examine variable importance
+
+I examine the relative contribution of each predictor to the boosting model.
+
+```{r m5_d_importance}
+summary(
+  boost_model,
+  n.trees = best_trees,
+  plotit = FALSE
+)
+```
+
+#### Step 3: Evaluate the boosting model
+
+I use the selected number of trees to predict charges in the testing data.
+
+```{r m5_d_evaluation}
+pred_boost <- predict(
+  boost_model,
+  newdata = test_m5,
+  n.trees = best_trees
+)
+
+r2_boost <- 1 - sum((test_m5$charges - pred_boost)^2) /
+  sum((test_m5$charges - mean(test_m5$charges))^2)
+
+rmse_boost <- sqrt(mean((test_m5$charges - pred_boost)^2))
+
+mae_boost <- mean(abs(test_m5$charges - pred_boost))
+
+cat("Boosting Model Results\n")
+cat("R-squared:", round(r2_boost, 4), "\n")
+cat("RMSE:", round(rmse_boost, 2), "\n")
+cat("MAE:", round(mae_boost, 2), "\n")
+```
+
+### 5(e) Compare the Ensemble Models with the Best Milestone 2 Model
+
+#### Step 1: Rebuild the polynomial Ridge regression model
+
+I use the same polynomial Ridge model specification from Milestone 2 as the single-model baseline. It includes polynomial terms for age, BMI, and number of children, as well as the interaction between smoking and BMI.
+
+The model is trained using the same training observations used by the ensemble models.
+
+```{r m5_e_baseline}
+poly_formula <- charges ~
+  poly(age, 2, raw = TRUE) +
+  poly(bmi, 2, raw = TRUE) +
+  poly(no_of_children, 2, raw = TRUE) +
+  smoker + gender + region + smoker:bmi
+
+x_train <- model.matrix(
+  poly_formula,
+  data = train_m5
+)[, -1]
+
+x_test <- model.matrix(
+  poly_formula,
+  data = test_m5
+)[, -1]
+
+ridge_model <- glmnet(
+  x_train,
+  train_m5$charges,
+  alpha = 0,
+  lambda = 0.1,
+  standardize = TRUE
+)
+
+pred_ridge <- as.vector(
+  predict(ridge_model, newx = x_test, s = 0.1)
+)
+
+r2_ridge <- 1 - sum((test_m5$charges - pred_ridge)^2) /
+  sum((test_m5$charges - mean(test_m5$charges))^2)
+
+rmse_ridge <- sqrt(mean((test_m5$charges - pred_ridge)^2))
+
+mae_ridge <- mean(abs(test_m5$charges - pred_ridge))
+
+cat("Polynomial Ridge Results\n")
+cat("R-squared:", round(r2_ridge, 4), "\n")
+cat("RMSE:", round(rmse_ridge, 2), "\n")
+cat("MAE:", round(mae_ridge, 2), "\n")
+```
+
+This provides a baseline for comparing the ensemble models against a single regression model.
+
+#### Step 2: Create the model comparison table
+
+I combine the results from all three models into one table.
+
+```{r m5_e_comparison}
+ensemble_comparison <- data.frame(
+  Model = c(
+    "Polynomial Ridge Regression",
+    "Bagging Random Forest",
+    "Gradient Boosting"
+  ),
+  Test_R2 = round(c(r2_ridge, r2_bag, r2_boost), 4),
+  Test_RMSE = round(c(rmse_ridge, rmse_bag, rmse_boost), 2),
+  Test_MAE = round(c(mae_ridge, mae_bag, mae_boost), 2)
+)
+
+print(ensemble_comparison)
+```
+
+The comparison uses the same testing observations and evaluation measures for all three models.
+
+#### Step 3: Visualize the comparison
+
+I use a simple chart to compare the R-squared and RMSE values.
+
+```{r m5_e_chart, fig.width=9, fig.height=5}
+comparison_long <- ensemble_comparison %>%
+  pivot_longer(
+    cols = c(Test_R2, Test_RMSE),
+    names_to = "Metric",
+    values_to = "Value"
+  )
+
+ggplot(comparison_long, aes(x = Model, y = Value)) +
+  geom_col(fill = "grey75", colour = "black") +
+  geom_text(
+    aes(label = round(Value, 3)),
+    vjust = -0.4,
+    size = 3.5
+  ) +
+  facet_wrap(~Metric, scales = "free_y") +
+  labs(
+    title = "Comparison of Regression and Ensemble Models",
+    x = "Model",
+    y = "Performance Value"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(angle = 15, hjust = 1)
+  )
+```
+
+#### Step 4: Identify the best ensemble model
+
+I select the ensemble model with the lowest testing RMSE.
+
+```{r m5_e_best_model}
+ensemble_results <- ensemble_comparison %>%
+  filter(Model != "Polynomial Ridge Regression")
+
+best_ensemble_name <- ensemble_results$Model[
+  which.min(ensemble_results$Test_RMSE)
+]
+
+cat("Best ensemble model:", best_ensemble_name, "\n")
+```
+
+I then save the selected model and its evaluation results.
+
+```{r m5_e_save}
+if (best_ensemble_name == "Bagging Random Forest") {
+  best_ensemble_model <- bag_model
+  best_ensemble_predictions <- pred_bag
+} else {
+  best_ensemble_model <- boost_model
+  best_ensemble_predictions <- pred_boost
+}
+
+best_ensemble_metrics <- ensemble_comparison %>%
+  filter(Model == best_ensemble_name)
+
+ensemble_bundle <- list(
+  model = best_ensemble_model,
+  model_name = best_ensemble_name,
+  metrics = best_ensemble_metrics,
+  comparison = ensemble_comparison,
+  best_trees = best_trees,
+  predictors = c(
+    "age", "gender", "bmi",
+    "no_of_children", "smoker", "region"
+  )
+)
+
+saveRDS(
+  ensemble_bundle,
+  "models/Apio_EnsembleModel.rds"
+)
+
+saveRDS(
+  ensemble_comparison,
+  "models/Apio_EnsembleComparison.rds"
+)
+
+cat("Ensemble model and comparison results saved successfully.\n")
+```
+
+### 5(f) Project Summary and Final Conclusion
+
+Across the five milestones, I used data preparation, exploratory analysis, regression, classification, clustering, text mining, and ensemble learning to study medical insurance charges.
+
+The project showed how structured information such as age, BMI, smoking status, and region can be used to understand differences in insurance costs. Clustering helped identify groups of policyholders with similar characteristics, while text mining demonstrated how information from generated intake notes could be converted into numerical features.
+
+In the final milestone, I compared polynomial Ridge regression with bagging and boosting using the same testing data. The comparison helped identify whether combining multiple decision trees improved the prediction of insurance charges.
+
+The best-performing ensemble model was saved for future use. Overall, the project demonstrates how different data science techniques can support insurance risk analysis, customer segmentation, and more informed premium estimation.
+
+
+
+
